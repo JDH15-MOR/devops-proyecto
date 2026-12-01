@@ -1,29 +1,38 @@
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import signal
+import time
+
+app_running = True
+
+
+def graceful_shutdown(signum, frame):
+    global app_running
+
+    print("\n⏹️ Señal de cierre recibida. Cerrando app limpiamente...")
+    app_running = False
+
+
+signal.signal(signal.SIGTERM, graceful_shutdown)
+signal.signal(signal.SIGINT, graceful_shutdown)
 
 
 def saludo(nombre):
-    return f"Hola, {nombre}!"
+    return f"Buenas tardes, {nombre}!"
 
 
-class AppHandler(BaseHTTPRequestHandler):
-    def do_GET(self):
-        if self.path == "/health":
-            respuesta = "OK"
-            self.send_response(200)
-        else:
-            respuesta = (
-                f"{saludo('DevOps')}\n"
-                f"{saludo('Mundo')}\n"
-                "Aplicacion desplegada en Kubernetes con Helm.\n"
-            )
-            self.send_response(200)
-
-        self.send_header("Content-Type", "text/plain; charset=utf-8")
-        self.end_headers()
-        self.wfile.write(respuesta.encode("utf-8"))
+def despedida(nombre):
+    return f"Adiós, {nombre}!"
 
 
 if __name__ == "__main__":
-    servidor = HTTPServer(("0.0.0.0", 8000), AppHandler)
-    print("Servidor iniciado en el puerto 8000")
-    servidor.serve_forever()
+    print("🚀 App iniciada. Presiona Ctrl+C para detener...")
+
+    print(saludo("DevOps"))
+    print(saludo("Mundo"))
+    print(despedida("DevOps"))
+
+    print("\n📱 App en espera (escuchando señales)...")
+
+    while app_running:
+        time.sleep(1)
+
+    print("✅ App finalizada correctamente")
