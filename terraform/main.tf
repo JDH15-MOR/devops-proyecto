@@ -48,10 +48,10 @@ resource "azurerm_kubernetes_cluster" "aks" {
   azure_active_directory_role_based_access_control {
     admin_group_object_ids = [
       "36900c7b-582c-4f2f-a87e-005666c89e17"
-      ]
-    managed                = true
-    azure_rbac_enabled     = true
-    tenant_id              = "2ee29a69-0b35-4951-bc32-832df84a76bf"
+    ]
+    managed            = true
+    azure_rbac_enabled = true
+    tenant_id          = "2ee29a69-0b35-4951-bc32-832df84a76bf"
   }
 
   identity {
