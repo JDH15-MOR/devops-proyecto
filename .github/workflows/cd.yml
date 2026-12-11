@@ -35,19 +35,44 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
 
-      # 2. Autenticación con Azure
+      # 2. Construir credenciales Azure de forma segura
+      - name: Construir credenciales Azure
+        id: azure-creds
+        shell: bash
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.ARM_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.ARM_CLIENT_SECRET }}
+          AZURE_SUBSCRIPTION_ID: ${{ secrets.ARM_SUBSCRIPTION_ID }}
+          AZURE_TENANT_ID: ${{ secrets.ARM_TENANT_ID }}
+        run: |
+          CREDS=$(jq -cn \
+            --arg clientId "$AZURE_CLIENT_ID" \
+            --arg clientSecret "$AZURE_CLIENT_SECRET" \
+            --arg subscriptionId "$AZURE_SUBSCRIPTION_ID" \
+            --arg tenantId "$AZURE_TENANT_ID" \
+            '{
+              clientId: $clientId,
+              clientSecret: $clientSecret,
+              subscriptionId: $subscriptionId,
+              tenantId: $tenantId
+            }')
+
+          echo "::add-mask::$CREDS"
+          printf 'creds=%s\n' "$CREDS" >> "$GITHUB_OUTPUT"
+
+      # 3. Autenticación con Azure
       - name: Azure Login
         uses: azure/login@v2
         with:
-          creds: ${{ secrets.AZURE_CREDENTIALS }}
+          creds: ${{ steps.azure-creds.outputs.creds }}
 
-      # 3. Instalar kubelogin
+      # 4. Instalar kubelogin
       - name: Set up kubelogin
         uses: azure/use-kubelogin@v1
         with:
           kubelogin-version: 'v0.2.22'
 
-      # 4. Obtener contexto del clúster AKS
+      # 5. Obtener contexto del clúster AKS
       - name: Get AKS Context
         uses: azure/aks-set-context@v5
         with:
@@ -56,38 +81,38 @@ jobs:
           admin: 'false'
           use-kubelogin: 'true'
 
-      # 5. Verificar conexión con AKS
+      # 6. Verificar conexión con AKS
       - name: Verify AKS Connection
         run: |
           kubectl cluster-info
           kubectl get nodes
 
-      # 6. Instalar Helm
+      # 7. Instalar Helm
       - name: Set up Helm
         uses: azure/setup-helm@v4
         with:
           version: v3.16.4
 
-      # 7. Crear namespace si no existe
+      # 8. Crear namespace si no existe
       - name: Create Namespace
         run: |
-          kubectl create namespace $NAMESPACE \
+          kubectl create namespace "$NAMESPACE" \
             --dry-run=client -o yaml | kubectl apply -f -
 
-      # 8. Desplegar aplicación con Helm
+      # 9. Desplegar aplicación con Helm
       - name: Deploy to Staging
         run: |
           helm upgrade --install devops-app helm/devops-app \
-            --namespace $NAMESPACE \
+            --namespace "$NAMESPACE" \
             --create-namespace \
-            --set-string image.repository=$ACR_LOGIN_SERVER/devops-app \
-            --set-string image.tag=$IMAGE_TAG \
+            --set-string image.repository="$ACR_LOGIN_SERVER/devops-app" \
+            --set-string image.tag="$IMAGE_TAG" \
             --wait \
             --timeout 5m
 
-      # 9. Verificar despliegue
+      # 10. Verificar despliegue
       - name: Verify Deployment
         run: |
-          helm status devops-app -n $NAMESPACE
-          kubectl get pods -n $NAMESPACE
-          kubectl get services -n $NAMESPACE
+          helm status devops-app -n "$NAMESPACE"
+          kubectl get pods -n "$NAMESPACE"
+          kubectl get services -n "$NAMESPACE"
