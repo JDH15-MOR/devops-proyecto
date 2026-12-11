@@ -116,6 +116,107 @@ jobs:
             --create-namespace \
             --set-string image.repository="$ACR_LOGIN_SERVER/devops-app" \
             --set-string image.tag="$IMAGE_TAG" \
+            --set service.type=LoadBalancer \
+            --atomic \
+            --timeout 5m
+
+      - name: Verify Deployment
+        run: |
+          helm status devops-app -n "$NAMESPACE"
+          kubectl get pods -n "$NAMESPACE"
+          kubectl get svc -n "$NAMESPACE"
+
+  deploy-production:
+    name: Deploy → Production
+    needs: deploy-staging
+    runs-on: ubuntu-latest
+    environment: production
+
+    env:
+      NAMESPACE: production
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Construir credenciales Azure
+        id: azure-creds
+        shell: bash
+        env:
+          RAW_CLIENT_ID: ${{ secrets.ARM_CLIENT_ID }}
+          RAW_CLIENT_SECRET: ${{ secrets.ARM_CLIENT_SECRET }}
+          RAW_SUBSCRIPTION_ID: ${{ secrets.ARM_SUBSCRIPTION_ID }}
+          RAW_TENANT_ID: ${{ secrets.ARM_TENANT_ID }}
+        run: |
+          set -euo pipefail
+          clean() { printf '%s' "$1" | tr -d '[:space:]'; }
+
+          CLIENT_ID=$(clean "$RAW_CLIENT_ID")
+          CLIENT_SECRET=$(clean "$RAW_CLIENT_SECRET")
+          SUBSCRIPTION_ID=$(clean "$RAW_SUBSCRIPTION_ID")
+          TENANT_ID=$(clean "$RAW_TENANT_ID")
+          echo "::add-mask::$CLIENT_SECRET"
+
+          guid='^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$'
+          fail=0
+          for pair in "ARM_CLIENT_ID:$CLIENT_ID" "ARM_SUBSCRIPTION_ID:$SUBSCRIPTION_ID" "ARM_TENANT_ID:$TENANT_ID"; do
+            name="${pair%%:*}"; val="${pair#*:}"
+            if [[ "$val" =~ $guid ]]; then
+              echo "$name: formato OK"
+            else
+              echo "::error::$name no es un GUID válido (largo ${#val})"
+              fail=1
+            fi
+          done
+          [[ -n "$CLIENT_SECRET" ]] || { echo "::error::ARM_CLIENT_SECRET vacío"; fail=1; }
+          [[ $fail -eq 0 ]] || exit 1
+
+          CREDS=$(jq -cn \
+            --arg clientId "$CLIENT_ID" \
+            --arg clientSecret "$CLIENT_SECRET" \
+            --arg subscriptionId "$SUBSCRIPTION_ID" \
+            --arg tenantId "$TENANT_ID" \
+            '{clientId:$clientId, clientSecret:$clientSecret, subscriptionId:$subscriptionId, tenantId:$tenantId}')
+          printf 'creds=%s\n' "$CREDS" >> "$GITHUB_OUTPUT"
+
+      - name: Azure Login
+        uses: azure/login@v2
+        with:
+          creds: ${{ steps.azure-creds.outputs.creds }}
+
+      - name: Set up kubelogin
+        uses: azure/use-kubelogin@v1
+        with:
+          kubelogin-version: 'v0.2.22'
+
+      - name: Get AKS Context
+        uses: azure/aks-set-context@v5
+        with:
+          resource-group: ${{ env.RESOURCE_GROUP }}
+          cluster-name: ${{ env.AKS_CLUSTER }}
+          admin: 'false'
+          use-kubelogin: 'true'
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.16.4
+
+      - name: Create Namespace
+        run: |
+          kubectl create namespace "$NAMESPACE" \
+            --dry-run=client -o yaml | kubectl apply -f -
+
+      - name: Deploy to Production
+        run: |
+          helm upgrade --install devops-app helm/devops-app \
+            --namespace "$NAMESPACE" \
+            --create-namespace \
+            --set-string image.repository="$ACR_LOGIN_SERVER/devops-app" \
+            --set-string image.tag="$IMAGE_TAG" \
+            --set service.type=LoadBalancer \
             --atomic \
             --timeout 5m
 
