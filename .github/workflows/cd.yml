@@ -15,34 +15,50 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
 
       - name: Simular deploy en Staging
         run: |
           echo "========================================="
           echo "  DEPLOY A STAGING"
-          echo "  Versión: ${{ github.sha }}"
+          echo "  Versión: ${{ github.event.workflow_run.head_sha }}"
           echo "  Ambiente: ${{ vars.APP_ENV }}"
           echo "  Réplicas: ${{ vars.REPLICA_COUNT }}"
           echo "========================================="
           echo "Deploy completado exitosamente en staging"
 
       - name: Verificar configuración del ambiente
+        env:
+          DB_URL: ${{ secrets.DB_URL }}
         run: |
           echo "Ambiente: ${{ vars.APP_ENV }}"
-          echo "DB configurada: ${{ secrets.DB_URL != '' && 'SI' || 'NO' }}"
-          # NUNCA hacer: echo ${{ secrets.DB_URL }}
-          # Los secrets nunca se imprimen en logs
+          if [ -n "$DB_URL" ]; then
+            echo "DB configurada: SI"
+          else
+            echo "DB configurada: NO"
+          fi
 
       - name: Login en Azure
-        uses: azure/login@v1
+        uses: azure/login@v3
         with:
-          creds: ${{ secrets.AZURE_CREDENTIALS }}
+          creds: |
+            {
+              "clientId": "${{ secrets.ARM_CLIENT_ID }}",
+              "clientSecret": "${{ secrets.ARM_CLIENT_SECRET }}",
+              "subscriptionId": "${{ secrets.ARM_SUBSCRIPTION_ID }}",
+              "tenantId": "${{ secrets.ARM_TENANT_ID }}"
+            }
+
+      - name: Instalar Helm
+        uses: azure/setup-helm@v4
 
       - name: Conectar a AKS
         run: |
           az aks get-credentials \
             --resource-group rg-staging-devops \
-            --name aks-staging-devops
+            --name aks-staging-devops \
+            --overwrite-existing
 
       - name: Helm deploy en Staging
         run: |
@@ -61,17 +77,29 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
 
       - name: Login en Azure
-        uses: azure/login@v1
+        uses: azure/login@v3
         with:
-          creds: ${{ secrets.AZURE_CREDENTIALS }}
+          creds: |
+            {
+              "clientId": "${{ secrets.ARM_CLIENT_ID }}",
+              "clientSecret": "${{ secrets.ARM_CLIENT_SECRET }}",
+              "subscriptionId": "${{ secrets.ARM_SUBSCRIPTION_ID }}",
+              "tenantId": "${{ secrets.ARM_TENANT_ID }}"
+            }
+
+      - name: Instalar Helm
+        uses: azure/setup-helm@v4
 
       - name: Conectar a AKS
         run: |
           az aks get-credentials \
             --resource-group rg-staging-devops \
-            --name aks-staging-devops
+            --name aks-staging-devops \
+            --overwrite-existing
 
       - name: Helm deploy Production
         run: |
