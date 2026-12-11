@@ -11,8 +11,14 @@ permissions:
   actions: read
 
 concurrency:
-  group: cd-staging
+  group: cd-pipeline
   cancel-in-progress: false
+
+env:
+  RESOURCE_GROUP: rg-staging-devops
+  AKS_CLUSTER: aks-staging-devops
+  ACR_LOGIN_SERVER: acrdevopsstagingbxs8.azurecr.io
+  IMAGE_TAG: ${{ github.event.workflow_run.head_sha }}
 
 jobs:
   deploy-staging:
@@ -22,20 +28,14 @@ jobs:
     environment: staging
 
     env:
-      RESOURCE_GROUP: rg-staging-devops
-      AKS_CLUSTER: aks-staging-devops
-      ACR_LOGIN_SERVER: acrdevopsstagingbxs8.azurecr.io
       NAMESPACE: staging
-      IMAGE_TAG: ${{ github.event.workflow_run.head_sha }}
 
     steps:
-      # 1. Descargar el código de la ejecución de CI exitosa
       - name: Checkout
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
 
-      # 2. Construir credenciales Azure de forma segura
       - name: Construir credenciales Azure
         id: azure-creds
         shell: bash
@@ -46,15 +46,12 @@ jobs:
           RAW_TENANT_ID: ${{ secrets.ARM_TENANT_ID }}
         run: |
           set -euo pipefail
-
-          # Quita espacios, tabs y saltos de línea (los GUIDs y el secret de Azure no los llevan)
           clean() { printf '%s' "$1" | tr -d '[:space:]'; }
 
           CLIENT_ID=$(clean "$RAW_CLIENT_ID")
           CLIENT_SECRET=$(clean "$RAW_CLIENT_SECRET")
           SUBSCRIPTION_ID=$(clean "$RAW_SUBSCRIPTION_ID")
           TENANT_ID=$(clean "$RAW_TENANT_ID")
-
           echo "::add-mask::$CLIENT_SECRET"
 
           guid='^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$'
@@ -68,10 +65,7 @@ jobs:
               fail=1
             fi
           done
-          if [[ -z "$CLIENT_SECRET" ]]; then
-            echo "::error::ARM_CLIENT_SECRET está vacío"
-            fail=1
-          fi
+          [[ -n "$CLIENT_SECRET" ]] || { echo "::error::ARM_CLIENT_SECRET vacío"; fail=1; }
           [[ $fail -eq 0 ]] || exit 1
 
           CREDS=$(jq -cn \
@@ -80,21 +74,18 @@ jobs:
             --arg subscriptionId "$SUBSCRIPTION_ID" \
             --arg tenantId "$TENANT_ID" \
             '{clientId:$clientId, clientSecret:$clientSecret, subscriptionId:$subscriptionId, tenantId:$tenantId}')
-
           printf 'creds=%s\n' "$CREDS" >> "$GITHUB_OUTPUT"
 
-      # 3. Autenticación con Azure
       - name: Azure Login
         uses: azure/login@v2
         with:
           creds: ${{ steps.azure-creds.outputs.creds }}
-      # 4. Instalar kubelogin
+
       - name: Set up kubelogin
         uses: azure/use-kubelogin@v1
         with:
           kubelogin-version: 'v0.2.22'
 
-      # 5. Obtener contexto del clúster AKS
       - name: Get AKS Context
         uses: azure/aks-set-context@v5
         with:
@@ -103,25 +94,21 @@ jobs:
           admin: 'false'
           use-kubelogin: 'true'
 
-      # 6. Verificar conexión con AKS
       - name: Verify AKS Connection
         run: |
           kubectl cluster-info
           kubectl get nodes
 
-      # 7. Instalar Helm
       - name: Set up Helm
         uses: azure/setup-helm@v4
         with:
           version: v3.16.4
 
-      # 8. Crear namespace si no existe
       - name: Create Namespace
         run: |
           kubectl create namespace "$NAMESPACE" \
             --dry-run=client -o yaml | kubectl apply -f -
 
-      # 9. Desplegar aplicación con Helm
       - name: Deploy to Staging
         run: |
           helm upgrade --install devops-app helm/devops-app \
@@ -132,9 +119,8 @@ jobs:
             --atomic \
             --timeout 5m
 
-      # 10. Verificar despliegue
       - name: Verify Deployment
         run: |
           helm status devops-app -n "$NAMESPACE"
           kubectl get pods -n "$NAMESPACE"
-          kubectl get services -n "$NAMESPACE"
+          kubectl get svc -n "$NAMESPACE"
