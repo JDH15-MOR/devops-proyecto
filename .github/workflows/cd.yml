@@ -40,24 +40,47 @@ jobs:
         id: azure-creds
         shell: bash
         env:
-          AZURE_CLIENT_ID: ${{ secrets.ARM_CLIENT_ID }}
-          AZURE_CLIENT_SECRET: ${{ secrets.ARM_CLIENT_SECRET }}
-          AZURE_SUBSCRIPTION_ID: ${{ secrets.ARM_SUBSCRIPTION_ID }}
-          AZURE_TENANT_ID: ${{ secrets.ARM_TENANT_ID }}
+          RAW_CLIENT_ID: ${{ secrets.ARM_CLIENT_ID }}
+          RAW_CLIENT_SECRET: ${{ secrets.ARM_CLIENT_SECRET }}
+          RAW_SUBSCRIPTION_ID: ${{ secrets.ARM_SUBSCRIPTION_ID }}
+          RAW_TENANT_ID: ${{ secrets.ARM_TENANT_ID }}
         run: |
-          CREDS=$(jq -cn \
-            --arg clientId "$AZURE_CLIENT_ID" \
-            --arg clientSecret "$AZURE_CLIENT_SECRET" \
-            --arg subscriptionId "$AZURE_SUBSCRIPTION_ID" \
-            --arg tenantId "$AZURE_TENANT_ID" \
-            '{
-              clientId: $clientId,
-              clientSecret: $clientSecret,
-              subscriptionId: $subscriptionId,
-              tenantId: $tenantId
-            }')
+          set -euo pipefail
 
-          echo "::add-mask::$CREDS"
+          # Quita espacios, tabs y saltos de línea (los GUIDs y el secret de Azure no los llevan)
+          clean() { printf '%s' "$1" | tr -d '[:space:]'; }
+
+          CLIENT_ID=$(clean "$RAW_CLIENT_ID")
+          CLIENT_SECRET=$(clean "$RAW_CLIENT_SECRET")
+          SUBSCRIPTION_ID=$(clean "$RAW_SUBSCRIPTION_ID")
+          TENANT_ID=$(clean "$RAW_TENANT_ID")
+
+          echo "::add-mask::$CLIENT_SECRET"
+
+          guid='^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$'
+          fail=0
+          for pair in "ARM_CLIENT_ID:$CLIENT_ID" "ARM_SUBSCRIPTION_ID:$SUBSCRIPTION_ID" "ARM_TENANT_ID:$TENANT_ID"; do
+            name="${pair%%:*}"; val="${pair#*:}"
+            if [[ "$val" =~ $guid ]]; then
+              echo "$name: formato OK"
+            else
+              echo "::error::$name no es un GUID válido (largo ${#val})"
+              fail=1
+            fi
+          done
+          if [[ -z "$CLIENT_SECRET" ]]; then
+            echo "::error::ARM_CLIENT_SECRET está vacío"
+            fail=1
+          fi
+          [[ $fail -eq 0 ]] || exit 1
+
+          CREDS=$(jq -cn \
+            --arg clientId "$CLIENT_ID" \
+            --arg clientSecret "$CLIENT_SECRET" \
+            --arg subscriptionId "$SUBSCRIPTION_ID" \
+            --arg tenantId "$TENANT_ID" \
+            '{clientId:$clientId, clientSecret:$clientSecret, subscriptionId:$subscriptionId, tenantId:$tenantId}')
+
           printf 'creds=%s\n' "$CREDS" >> "$GITHUB_OUTPUT"
 
       # 3. Autenticación con Azure
@@ -65,7 +88,6 @@ jobs:
         uses: azure/login@v2
         with:
           creds: ${{ steps.azure-creds.outputs.creds }}
-
       # 4. Instalar kubelogin
       - name: Set up kubelogin
         uses: azure/use-kubelogin@v1

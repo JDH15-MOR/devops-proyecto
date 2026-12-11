@@ -64,3 +64,5 @@ kubeconfig-s25
 secret.yaml
 gitleaks-report.json
 trivy-report.json
+
+azure-credentials.json
