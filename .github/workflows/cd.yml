@@ -129,7 +129,7 @@ jobs:
             --create-namespace \
             --set-string image.repository="$ACR_LOGIN_SERVER/devops-app" \
             --set-string image.tag="$IMAGE_TAG" \
-            --wait \
+            --atomic \
             --timeout 5m
 
       # 10. Verificar despliegue
