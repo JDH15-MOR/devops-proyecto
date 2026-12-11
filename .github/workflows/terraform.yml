@@ -25,18 +25,13 @@ jobs:
   terraform:
     name: Plan y Apply
     runs-on: ubuntu-latest
+    environment: staging
 
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
 
     defaults:
       run:
         working-directory: terraform
-
-    env:
-      ARM_CLIENT_ID: ${{ secrets.ARM_CLIENT_ID }}
-      ARM_CLIENT_SECRET: ${{ secrets.ARM_CLIENT_SECRET }}
-      ARM_SUBSCRIPTION_ID: ${{ secrets.ARM_SUBSCRIPTION_ID }}
-      ARM_TENANT_ID: ${{ secrets.ARM_TENANT_ID }}
 
     steps:
       # 1. Descargar repositorio
@@ -49,65 +44,66 @@ jobs:
         with:
           terraform_version: "1.17.0"
 
-      # 3. Construir credenciales Azure de forma segura
-      - name: Construir credenciales Azure
-        id: azure-creds
+      # 3. Limpiar y validar credenciales; las exporta a los pasos siguientes
+      - name: Preparar credenciales Azure
         shell: bash
         env:
-          AZURE_CLIENT_ID: ${{ secrets.ARM_CLIENT_ID }}
-          AZURE_CLIENT_SECRET: ${{ secrets.ARM_CLIENT_SECRET }}
-          AZURE_SUBSCRIPTION_ID: ${{ secrets.ARM_SUBSCRIPTION_ID }}
-          AZURE_TENANT_ID: ${{ secrets.ARM_TENANT_ID }}
+          RAW_CLIENT_ID: ${{ secrets.ARM_CLIENT_ID }}
+          RAW_CLIENT_SECRET: ${{ secrets.ARM_CLIENT_SECRET }}
+          RAW_SUBSCRIPTION_ID: ${{ secrets.ARM_SUBSCRIPTION_ID }}
+          RAW_TENANT_ID: ${{ secrets.ARM_TENANT_ID }}
         run: |
-          CREDS=$(jq -cn \
-            --arg clientId "$AZURE_CLIENT_ID" \
-            --arg clientSecret "$AZURE_CLIENT_SECRET" \
-            --arg subscriptionId "$AZURE_SUBSCRIPTION_ID" \
-            --arg tenantId "$AZURE_TENANT_ID" \
-            '{
-              clientId: $clientId,
-              clientSecret: $clientSecret,
-              subscriptionId: $subscriptionId,
-              tenantId: $tenantId
-            }')
+          set -euo pipefail
+          clean() { printf '%s' "$1" | tr -d '[:space:]'; }
 
-          echo "::add-mask::$CREDS"
-          printf 'creds=%s\n' "$CREDS" >> "$GITHUB_OUTPUT"
+          CLIENT_ID=$(clean "$RAW_CLIENT_ID")
+          CLIENT_SECRET=$(clean "$RAW_CLIENT_SECRET")
+          SUBSCRIPTION_ID=$(clean "$RAW_SUBSCRIPTION_ID")
+          TENANT_ID=$(clean "$RAW_TENANT_ID")
 
-      # 4. Autenticación en Azure
-      - name: Login en Azure
-        uses: azure/login@v3
-        with:
-          creds: ${{ steps.azure-creds.outputs.creds }}
+          echo "::add-mask::$CLIENT_SECRET"
 
-      # 5. Validar Subscription ID
-      - name: Validar Subscription ID
-        shell: bash
-        run: |
-          if [[ "$ARM_SUBSCRIPTION_ID" =~ ^[0-9a-fA-F-]{36}$ ]]; then
-            echo "Subscription ID: formato correcto"
-          else
-            echo "ERROR: Subscription ID inválido"
-            exit 1
+          guid='^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$'
+          fail=0
+          for pair in "ARM_CLIENT_ID:$CLIENT_ID" "ARM_SUBSCRIPTION_ID:$SUBSCRIPTION_ID" "ARM_TENANT_ID:$TENANT_ID"; do
+            name="${pair%%:*}"; val="${pair#*:}"
+            if [[ "$val" =~ $guid ]]; then
+              echo "$name: formato OK"
+            else
+              echo "::error::$name no es un GUID válido (largo ${#val})"
+              fail=1
+            fi
+          done
+          if [[ -z "$CLIENT_SECRET" ]]; then
+            echo "::error::ARM_CLIENT_SECRET está vacío"
+            fail=1
           fi
+          [[ $fail -eq 0 ]] || exit 1
 
-      # 6. Inicializar Terraform
+          {
+            echo "ARM_CLIENT_ID=$CLIENT_ID"
+            echo "ARM_CLIENT_SECRET=$CLIENT_SECRET"
+            echo "ARM_SUBSCRIPTION_ID=$SUBSCRIPTION_ID"
+            echo "ARM_TENANT_ID=$TENANT_ID"
+          } >> "$GITHUB_ENV"
+
+      # 4. Inicializar Terraform
       - name: Terraform Init
         run: terraform init -input=false
 
-      # 7. Validar formato
+      # 5. Validar formato
       - name: Terraform Format Check
         run: terraform fmt -check -recursive
 
-      # 8. Validar configuración
+      # 6. Validar configuración
       - name: Terraform Validate
         run: terraform validate
 
-      # 9. Generar plan
+      # 7. Generar plan
       - name: Terraform Plan
         run: terraform plan -input=false -no-color -out=tfplan
 
-      # 10. Aplicar cambios únicamente en main
+      # 8. Aplicar cambios únicamente en main
       - name: Terraform Apply
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.TF_APPLY_ENABLED == 'true'
         run: terraform apply -input=false -auto-approve tfplan
