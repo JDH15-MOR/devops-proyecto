@@ -14,12 +14,22 @@ output "vnet_id" {
 }*/
 
 output "aks_name" {
-  value       = azurerm_kubernetes_cluster.aks.name
   description = "Nombre del clúster AKS"
+  value       = azurerm_kubernetes_cluster.aks.name
 }
 
 output "aks_kube_config" {
-  value     = azurerm_kubernetes_cluster.aks.kube_config_raw
-  sensitive = true
+  description = "Configuración raw de kubeconfig para conectarse a AKS"
+  value       = azurerm_kubernetes_cluster.aks.kube_config_raw
+  sensitive   = true
 }
 
+output "acr_name" {
+  description = "Nombre del Azure Container Registry"
+  value       = azurerm_container_registry.acr.name
+}
+
+output "acr_login_server" {
+  description = "URL de login server del Azure Container Registry"
+  value       = azurerm_container_registry.acr.login_server
+}
