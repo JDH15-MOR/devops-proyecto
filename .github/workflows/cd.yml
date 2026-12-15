@@ -77,7 +77,7 @@ jobs:
           printf 'creds=%s\n' "$CREDS" >> "$GITHUB_OUTPUT"
 
       - name: Azure Login
-        uses: azure/login@v2
+        uses: azure/login@v3
         with:
           creds: ${{ steps.azure-creds.outputs.creds }}
 
@@ -182,7 +182,7 @@ jobs:
           printf 'creds=%s\n' "$CREDS" >> "$GITHUB_OUTPUT"
 
       - name: Azure Login
-        uses: azure/login@v2
+        uses: azure/login@v3
         with:
           creds: ${{ steps.azure-creds.outputs.creds }}
 
